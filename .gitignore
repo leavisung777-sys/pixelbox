@@ -1,0 +1,26 @@
+# Build artifacts & compiled firmware binaries (prevent embedding local paths)
+build/
+dist/
+*.bin
+*.elf
+*.map
+*.hex
+*.o
+*.d
+*.a
+
+# Editor & IDE files
+.vscode/
+.idea/
+*.sublime-*
+
+# OS junk
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Python & misc
+__pycache__/
+*.pyc
+*.log
+*.tmp
