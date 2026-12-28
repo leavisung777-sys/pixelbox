@@ -272,7 +272,7 @@ input[type=color]{width:36px;height:32px;border:none;background:none;cursor:poin
 
     <!-- 模式 7: 实时天气专属 -->
     <div id="sub-7" class="card subpanel">
-      <h3>🌤️ 实时天气（Open-Meteo 免 Key）
+      <h3>🌤️ 实时天气（支持精确到区/县）
         <button class="btn sec" style="padding:5px 10px;font-size:12px" onclick="refreshWeather()">🔄 立即刷新</button>
       </h3>
       <div class="row" style="background:#0b1120;border:1px solid #243356;border-radius:10px;padding:9px 11px;justify-content:space-between">
@@ -280,43 +280,23 @@ input[type=color]{width:36px;height:32px;border:none;background:none;cursor:poin
         <span class="hint">每 15 分钟自动更新</span>
       </div>
       <div class="row">
-        <label>常用城市</label>
-        <select id="wPreset" onchange="pickCityPreset(this.value)">
-          <option value="">-- 快捷选择城市 --</option>
-          <option value="Beijing,39.9042,116.4074">北京</option>
-          <option value="Shanghai,31.2304,121.4737">上海</option>
-          <option value="Guangzhou,23.1291,113.2644">广州</option>
-          <option value="Shenzhen,22.5431,114.0579">深圳</option>
-          <option value="Hangzhou,30.2741,120.1551">杭州</option>
-          <option value="Nanjing,32.0603,118.7969">南京</option>
-          <option value="Chengdu,30.5728,104.0668">成都</option>
-          <option value="Chongqing,29.5630,106.5516">重庆</option>
-          <option value="Wuhan,30.5928,114.3055">武汉</option>
-          <option value="Xian,34.3416,108.9398">西安</option>
-          <option value="Suzhou,31.2989,120.5853">苏州</option>
-          <option value="Changsha,28.2282,112.9388">长沙</option>
-          <option value="Qingdao,36.0671,120.3826">青岛</option>
-          <option value="Xiamen,24.4798,118.0894">厦门</option>
-          <option value="HongKong,22.3193,114.1694">香港</option>
-          <option value="Taipei,25.0330,121.5654">台北</option>
-          <option value="Tokyo,35.6762,139.6503">东京</option>
-          <option value="Singapore,1.3521,103.8198">新加坡</option>
-          <option value="London,51.5072,-0.1276">伦敦</option>
-          <option value="NewYork,40.7128,-74.0060">纽约</option>
-        </select>
+        <label style="white-space:nowrap">🇨🇳 省市区</label>
+        <select id="cnProv" onchange="onCnProvChange(this.value)"><option value="">选择省份...</option></select>
+        <select id="cnCity" onchange="onCnCityChange(this.value)" disabled><option value="">市 / 直辖区...</option></select>
+        <select id="cnDist" onchange="onCnDistChange(this.value)" disabled><option value="">区 / 县...</option></select>
       </div>
       <div class="row">
-        <input type="text" id="wSearch" placeholder="搜索全球任意城市（如 哈尔滨 / 昆明 / Paris）">
-        <button class="btn sec" onclick="searchCity()">🔍 搜城市</button>
+        <input type="text" id="wSearch" placeholder="或直接搜区县/海外城市（如 海淀区 / 南京江宁 / Tokyo）" onkeydown="if(event.key==='Enter')searchCity()">
+        <button class="btn sec" onclick="searchCity()">🔍 搜索</button>
       </div>
       <div id="cityList" class="wlist"></div>
       <div class="row">
-        <label>名称</label><input type="text" id="wCity" value="Beijing" style="max-width:110px">
-        <label>纬度</label><input type="number" id="wLat" step="0.0001" value="39.9042" style="max-width:96px">
-        <label>经度</label><input type="number" id="wLon" step="0.0001" value="116.4074" style="max-width:96px">
+        <label>位置</label><input type="text" id="wCity" value="北京市·海淀区" style="min-width:110px">
+        <label>纬度</label><input type="number" id="wLat" step="0.0001" value="39.9593" style="max-width:96px">
+        <label>经度</label><input type="number" id="wLon" step="0.0001" value="116.2981" style="max-width:96px">
         <button class="btn ok" onclick="saveWeather()">应用并刷新</button>
       </div>
-      <div class="hint">点阵屏自动在「温度」与「湿度」间轮换；按左键立即切湿度，按右键立即刷新天气。</div>
+      <div class="hint">白天/夜晚自动切换太阳与弯月动画；屏幕轮换显示「温度」与「💧 湿度」，左键可秒切、右键立即刷新。</div>
     </div>
 
     <!-- 多模式自动轮播 -->
@@ -517,6 +497,7 @@ function syncModeUI(m){
   document.querySelectorAll('.subpanel').forEach(s=>s.classList.remove('show'));
   const sub=$('sub-'+m); if(sub) sub.classList.add('show');
   if(m===5) syncCanvasFromDevice();
+  if(m===7) loadCnProvinces();
 }
 
 function syncSubHighlights(){
@@ -827,9 +808,75 @@ function saveWifi(){
   if(!$('wSsid').value) return toast('请输入 Wi-Fi 名称');
   api('/api/wifi',{ssid:$('wSsid').value,pass:$('wPass').value});
 }
-function wmoText(code){
-  if(code===0) return '☀️ 晴';
-  if(code<=2) return '⛅ 多云';
+let cnProvList=[], cnCityList=[], cnDistList=[], cnProvLoaded=false;
+async function fetchCnArea(adcode){
+  const r=await fetch(`https://geo.datav.aliyun.com/areas_v3/bound/${adcode}_full.json`);
+  const d=await r.json();
+  return (d.features||[]).map(f=>f.properties).filter(p=>p&&p.name&&p.center&&p.center.length===2);
+}
+async function loadCnProvinces(){
+  if(cnProvLoaded) return;
+  cnProvLoaded=true;
+  try{
+    cnProvList=await fetchCnArea(100000);
+    $('cnProv').innerHTML='<option value="">选择省份...</option>'+cnProvList.map((p,i)=>`<option value="${i}">${p.name}</option>`).join('');
+  }catch(e){ cnProvLoaded=false; }
+}
+async function onCnProvChange(idx){
+  const citySel=$('cnCity'), distSel=$('cnDist');
+  citySel.innerHTML='<option value="">加载中...</option>'; citySel.disabled=true;
+  distSel.innerHTML='<option value="">区 / 县...</option>'; distSel.disabled=true;
+  if(idx===''){ citySel.innerHTML='<option value="">市 / 直辖区...</option>'; return; }
+  const p=cnProvList[+idx]; if(!p) return;
+  try{
+    cnCityList=await fetchCnArea(p.adcode);
+    const isMuni=cnCityList.length&&cnCityList[0].level==='district';
+    citySel.innerHTML=`<option value="">${isMuni?'选择区 / 县...':'选择城市...'}</option>`+cnCityList.map((c,i)=>`<option value="${i}">${c.name}</option>`).join('');
+    citySel.disabled=false;
+  }catch(e){
+    citySel.innerHTML='<option value="">加载失败</option>';
+    applyGeoPoint(p.name, p.center[1], p.center[0]);
+  }
+}
+async function onCnCityChange(idx){
+  const distSel=$('cnDist');
+  distSel.innerHTML='<option value="">区 / 县...</option>'; distSel.disabled=true;
+  if(idx==='') return;
+  const prov=cnProvList[+$('cnProv').value], c=cnCityList[+idx];
+  if(!c) return;
+  if(c.level==='district' || !c.childrenNum){
+    const label=(prov&&prov.name!==c.name)?`${prov.name.replace(/市$/,'')}·${c.name}`:c.name;
+    applyGeoPoint(label, c.center[1], c.center[0]);
+    return;
+  }
+  distSel.innerHTML='<option value="">加载区县...</option>';
+  try{
+    cnDistList=await fetchCnArea(c.adcode);
+    distSel.innerHTML='<option value="">全城 / 选区县...</option>'+cnDistList.map((d,i)=>`<option value="${i}">${d.name}</option>`).join('');
+    distSel.disabled=false;
+    applyGeoPoint(c.name, c.center[1], c.center[0]);
+  }catch(e){
+    distSel.innerHTML='<option value="">无下级区县</option>';
+    applyGeoPoint(c.name, c.center[1], c.center[0]);
+  }
+}
+function onCnDistChange(idx){
+  const c=cnCityList[+$('cnCity').value];
+  if(idx===''){ if(c) applyGeoPoint(c.name, c.center[1], c.center[0]); return; }
+  const d=cnDistList[+idx]; if(!d) return;
+  const label=c?`${c.name.replace(/市$/,'')}·${d.name}`:d.name;
+  applyGeoPoint(label, d.center[1], d.center[0]);
+}
+function applyGeoPoint(name, lat, lon){
+  $('wCity').value=name;
+  $('wLat').value=Number(lat).toFixed(4);
+  $('wLon').value=Number(lon).toFixed(4);
+  saveWeather();
+}
+
+function wmoText(code, isDay){
+  if(code===0) return (isDay===false)?'🌙 晴夜':'☀️ 晴';
+  if(code<=2) return (isDay===false)?'🌙 多云':'⛅ 多云';
   if(code===3) return '☁️ 阴';
   if(code===45||code===48) return '🌫️ 雾';
   if((code>=51&&code<=67)||(code>=80&&code<=82)) return '🌧️ 雨';
@@ -837,43 +884,51 @@ function wmoText(code){
   if(code>=95) return '⛈️ 雷暴';
   return '🌤️ 天气';
 }
-function renderWeatherSummary(city, valid, temp, hum, code){
+function renderWeatherSummary(city, valid, temp, hum, code, isDay){
   const el=$('wSummary');
   if(!valid){ el.textContent=(city||'当前位置')+' · 尚未同步（点右上角立即刷新）'; return; }
-  el.textContent=`${city||'当前位置'} · ${wmoText(code)} · ${Number(temp).toFixed(1)}°C · 湿度 ${hum}%`;
-}
-function pickCityPreset(val){
-  if(!val) return;
-  const [name,lat,lon]=val.split(',');
-  $('wCity').value=name; $('wLat').value=lat; $('wLon').value=lon;
-  saveWeather();
+  el.textContent=`${city||'当前位置'} · ${wmoText(code,isDay)} · ${Number(temp).toFixed(1)}°C · 湿度 ${hum}%`;
 }
 async function searchCity(){
-  const q=$('wSearch').value.trim(), box=$('cityList');
-  if(!q) return toast('请输入城市名称');
-  box.innerHTML='<div class="hint">⏳ 正在查询全球城市坐标...</div>';
+  const raw=$('wSearch').value.trim(), box=$('cityList');
+  if(!raw) return toast('请输入城市或区县名称');
+  box.innerHTML='<div class="hint">⏳ 正在搜索坐标...</div>';
   try{
-    const r=await fetch('https://geocoding-api.open-meteo.com/v1/search?count=5&language=zh&name='+encodeURIComponent(q));
-    const d=await r.json();
-    if(!d.results||!d.results.length){ box.innerHTML='<div class="hint">未找到该城市，可换英文拼音或手动填经纬度</div>'; return; }
-    box.innerHTML=d.results.map(x=>{
-      const nm=(x.name||'').replace(/"/g,'');
-      const sub=[x.admin1,x.country].filter(Boolean).join(' · ');
-      return `<div class="witem" data-n="${nm}" data-la="${x.latitude.toFixed(4)}" data-lo="${x.longitude.toFixed(4)}" onclick="applySearchedCity(this)"><span>📍 ${nm} <small style="color:var(--sub)">${sub}</small></span><span class="hint">${x.latitude.toFixed(2)}, ${x.longitude.toFixed(2)}</span></div>`;
+    let cityFilter='', q=raw;
+    const parts=raw.split(/[\s·,，/]+/).filter(Boolean);
+    if(parts.length>=2){ cityFilter=parts[0].replace(/[省市]$/,''); q=parts[parts.length-1]; }
+    else if(raw.includes('市')&&raw.length>3){ const k=raw.indexOf('市'); cityFilter=raw.slice(0,k); q=raw.slice(k+1); }
+    const tries=[q];
+    const stripped=q.replace(/(新区|区|县|市|镇)$/,'');
+    if(stripped.length>=2 && stripped!==q) tries.push(stripped);
+    let results=[];
+    for(const term of tries){
+      const r=await fetch('https://geocoding-api.open-meteo.com/v1/search?count=12&language=zh&name='+encodeURIComponent(term));
+      const d=await r.json();
+      if(d.results&&d.results.length){ results=d.results; break; }
+    }
+    if(cityFilter&&results.length){
+      const matched=results.filter(x=>(x.admin1||'').includes(cityFilter)||(x.admin2||'').includes(cityFilter)||(x.admin3||'').includes(cityFilter));
+      if(matched.length) results=matched;
+    }
+    if(!results.length){ box.innerHTML='<div class="hint">未搜到该地名，国内区县建议直接用上方「🇨🇳 省市区」三级下拉精准选择</div>'; return; }
+    box.innerHTML=results.slice(0,6).map(x=>{
+      const sub=[x.admin1,x.admin2,x.country].filter(Boolean).join(' · ');
+      const nm=(x.admin2&&x.admin2!==x.name?`${x.admin2.replace(/市$/,'')}·${x.name}`:x.name).replace(/"/g,'');
+      return `<div class="witem" data-n="${nm}" data-la="${x.latitude.toFixed(4)}" data-lo="${x.longitude.toFixed(4)}" onclick="applySearchedCity(this)"><span>📍 ${x.name} <small style="color:var(--sub)">${sub}</small></span><span class="hint">${x.latitude.toFixed(2)}, ${x.longitude.toFixed(2)}</span></div>`;
     }).join('');
-  }catch(e){ box.innerHTML='<div class="hint">城市搜索需要公网连接，也可直接从上方快捷选择或填经纬度</div>'; }
+  }catch(e){ box.innerHTML='<div class="hint">搜索失败，可直接用上方「🇨🇳 省市区」选择或手动填经纬度</div>'; }
 }
 function applySearchedCity(el){
-  $('wCity').value=el.dataset.n; $('wLat').value=el.dataset.la; $('wLon').value=el.dataset.lo;
   $('cityList').innerHTML='';
-  saveWeather();
+  applyGeoPoint(el.dataset.n, el.dataset.la, el.dataset.lo);
 }
 async function saveWeather(){
   await api('/api/set',{
     mode:7, weatherEnabled:true,
-    weatherCity:$('wCity').value||'City',
-    weatherLat:parseFloat($('wLat').value)||39.9042,
-    weatherLon:parseFloat($('wLon').value)||116.4074,
+    weatherCity:$('wCity').value||'北京市·海淀区',
+    weatherLat:parseFloat($('wLat').value)||39.9593,
+    weatherLon:parseFloat($('wLon').value)||116.2981,
     save:true
   });
   refreshWeather();
@@ -881,7 +936,7 @@ async function saveWeather(){
 async function refreshWeather(){
   toast('正在刷新实时天气...');
   const d=await api('/api/weather/refresh',{});
-  if(d) renderWeatherSummary(d.city, d.valid, d.temp, d.hum, d.code);
+  if(d) renderWeatherSummary(d.city, d.valid, d.temp, d.hum, d.code, d.isDay);
 }
 
 function saveCarousel(){
@@ -983,10 +1038,10 @@ async function init(){
   const cm=(c.carouselMask!==undefined)?c.carouselMask:0x87;
   [0,1,2,4,5,7].forEach(i=>{ if($('cM'+i)) $('cM'+i).checked=!!(cm&(1<<i)); });
   $('cSec').value=c.carouselSec||15; $('cSecVal').textContent=$('cSec').value+'s';
-  $('wCity').value=c.weatherCity||'Beijing';
+  $('wCity').value=c.weatherCity||'北京市·海淀区';
   if(c.weatherLat!==undefined) $('wLat').value=Number(c.weatherLat).toFixed(4);
   if(c.weatherLon!==undefined) $('wLon').value=Number(c.weatherLon).toFixed(4);
-  renderWeatherSummary(c.weatherCity, c.weatherValid, c.weatherTemp, c.weatherHum, c.weatherCode);
+  renderWeatherSummary(c.weatherCity, c.weatherValid, c.weatherTemp, c.weatherHum, c.weatherCode, c.weatherIsDay);
   renderRtcInfo(c);
   $('wSsid').value=c.wifiSsid||'';
   $('apBanner').style.display=c.ap?'block':'none';

@@ -804,131 +804,260 @@ inline void renderGame(uint32_t now) {
   }
 }
 
-// ======================== 模式 7: 实时天气卡片（动态像素天气图标 + 温度/湿度） ========================
-inline void drawWeatherIcon(uint32_t now, uint8_t code) {
-  uint8_t step = (now / 350) & 0x03;
+// ======================== 模式 7: 实时天气卡片（高颜值 4x6 渐变大字 + 昼夜动态像素图标） ========================
+struct Glyph4x6 {
+  char c;
+  uint8_t w;
+  uint8_t col[4]; // 每列低 6 位代表行 0..5
+};
+
+static const Glyph4x6 FONT4X6_W[] PROGMEM = {
+  {'0', 4, {0x1E, 0x21, 0x21, 0x1E}},
+  {'1', 3, {0x22, 0x3F, 0x20, 0x00}},
+  {'2', 4, {0x32, 0x29, 0x25, 0x22}},
+  {'3', 4, {0x12, 0x21, 0x25, 0x1A}},
+  {'4', 4, {0x0C, 0x0A, 0x3F, 0x08}},
+  {'5', 4, {0x17, 0x25, 0x25, 0x19}},
+  {'6', 4, {0x1E, 0x25, 0x25, 0x18}},
+  {'7', 4, {0x01, 0x39, 0x05, 0x03}},
+  {'8', 4, {0x1A, 0x25, 0x25, 0x1A}},
+  {'9', 4, {0x06, 0x29, 0x29, 0x1E}},
+  {'-', 3, {0x08, 0x08, 0x08, 0x00}},
+  {'C', 4, {0x1E, 0x21, 0x21, 0x12}},
+  {'o', 3, {0x02, 0x05, 0x02, 0x00}}, // 空心 3x3 温度符号 °
+  {'%', 4, {0x21, 0x18, 0x06, 0x21}}
+};
+
+inline int16_t drawChar4x6Grad(int16_t x, int16_t y, char ch,
+                               uint8_t r1, uint8_t g1, uint8_t b1,
+                               uint8_t r2, uint8_t g2, uint8_t b2) {
+  const size_t cnt = sizeof(FONT4X6_W) / sizeof(FONT4X6_W[0]);
+  for (size_t i = 0; i < cnt; i++) {
+    if ((char)pgm_read_byte(&FONT4X6_W[i].c) == ch) {
+      uint8_t w = pgm_read_byte(&FONT4X6_W[i].w);
+      for (uint8_t col = 0; col < w; col++) {
+        uint8_t bits = pgm_read_byte(&FONT4X6_W[i].col[col]);
+        for (uint8_t row = 0; row < 6; row++) {
+          if (bits & (1 << row)) {
+            uint8_t r = r1 + ((int)(r2 - r1) * row) / 5;
+            uint8_t g = g1 + ((int)(g2 - g1) * row) / 5;
+            uint8_t b = b1 + ((int)(b2 - b1) * row) / 5;
+            gGfx.setPixel(x + col, y + row, r, g, b);
+          }
+        }
+      }
+      return w + 1;
+    }
+  }
+  return 4;
+}
+
+inline int16_t measureText4x6(const char* s) {
+  const size_t cnt = sizeof(FONT4X6_W) / sizeof(FONT4X6_W[0]);
+  int16_t total = 0;
+  while (*s) {
+    uint8_t w = 3;
+    for (size_t i = 0; i < cnt; i++) {
+      if ((char)pgm_read_byte(&FONT4X6_W[i].c) == *s) {
+        w = pgm_read_byte(&FONT4X6_W[i].w);
+        break;
+      }
+    }
+    total += w + 1;
+    s++;
+  }
+  return (total > 0) ? (total - 1) : 0;
+}
+
+inline void drawWeatherIcon(uint32_t now, uint8_t code, bool isDay) {
+  float breath = 0.5f + 0.5f * sinf(now * 0.0032f);
+  uint8_t step = (now / 320) & 0x03;
   bool isRain = (code >= 51 && code <= 67) || (code >= 80 && code <= 82);
   bool isSnow = (code >= 71 && code <= 77) || (code >= 85 && code <= 86);
   bool isStorm = (code >= 95);
   bool isFog = (code == 45 || code == 48);
 
   if (code == 0) {
-    // ☀️ 晴天：金黄太阳核心 + 脉动光线
-    gGfx.fillRect(2, 2, 4, 4, 255, 195, 20);
-    gGfx.fillRect(3, 3, 2, 2, 255, 245, 130);
-    bool diag = (step & 1);
-    if (!diag) {
-      gGfx.setPixel(3, 0, 255, 150, 0); gGfx.setPixel(4, 0, 255, 150, 0);
-      gGfx.setPixel(3, 7, 255, 150, 0); gGfx.setPixel(4, 7, 255, 150, 0);
-      gGfx.setPixel(0, 3, 255, 150, 0); gGfx.setPixel(0, 4, 255, 150, 0);
-      gGfx.setPixel(7, 3, 255, 150, 0); gGfx.setPixel(7, 4, 255, 150, 0);
+    if (isDay) {
+      // ☀️ 白天晴：柔光圆太阳 + 呼吸金色光芒
+      gGfx.fillRect(2, 2, 4, 4, 255, 180, 15);
+      gGfx.fillRect(3, 3, 2, 2, 255, 245, 165);
+      uint8_t rayV = (uint8_t)(110 + breath * 145);
+      uint8_t rayG = (uint8_t)(65 + breath * 115);
+      uint8_t diagV = (uint8_t)(255 - breath * 135);
+      uint8_t diagG = (uint8_t)(165 - breath * 95);
+      gGfx.setPixel(3, 0, rayV, rayG, 0); gGfx.setPixel(4, 0, rayV, rayG, 0);
+      gGfx.setPixel(3, 7, rayV, rayG, 0); gGfx.setPixel(4, 7, rayV, rayG, 0);
+      gGfx.setPixel(0, 3, rayV, rayG, 0); gGfx.setPixel(0, 4, rayV, rayG, 0);
+      gGfx.setPixel(7, 3, rayV, rayG, 0); gGfx.setPixel(7, 4, rayV, rayG, 0);
+      gGfx.setPixel(1, 1, diagV, diagG, 0); gGfx.setPixel(6, 1, diagV, diagG, 0);
+      gGfx.setPixel(1, 6, diagV, diagG, 0); gGfx.setPixel(6, 6, diagV, diagG, 0);
     } else {
-      gGfx.setPixel(1, 1, 255, 175, 20); gGfx.setPixel(6, 1, 255, 175, 20);
-      gGfx.setPixel(1, 6, 255, 175, 20); gGfx.setPixel(6, 6, 255, 175, 20);
+      // 🌙 夜晚晴：香槟金弯月 + 呼吸星光
+      static const uint8_t moon[8][8] PROGMEM = {
+        {0,0,0,0,0,0,0,0},
+        {0,0,1,1,0,0,0,0},
+        {0,1,2,0,0,0,0,0},
+        {0,1,2,0,0,0,0,0},
+        {0,1,2,0,0,0,0,0},
+        {0,1,2,1,0,0,0,0},
+        {0,0,1,1,1,0,0,0},
+        {0,0,0,0,0,0,0,0}
+      };
+      for (int y = 0; y < 8; y++) {
+        for (int x = 0; x < 8; x++) {
+          uint8_t p = pgm_read_byte(&moon[y][x]);
+          if (p == 1) gGfx.setPixel(x, y, 255, 210, 85);
+          else if (p == 2) gGfx.setPixel(x, y, 255, 245, 175);
+        }
+      }
+      uint8_t s1 = (uint8_t)(70 + breath * 185);
+      uint8_t s2 = (uint8_t)(240 - breath * 170);
+      gGfx.setPixel(6, 1, s1, s1, 255);
+      gGfx.setPixel(5, 3, s2, (uint8_t)(s2 * 0.9f), 255);
+      gGfx.setPixel(7, 5, (uint8_t)(s1 * 0.7f), (uint8_t)(s1 * 0.85f), 255);
     }
   } else if (code == 1 || code == 2) {
-    // ⛅ 多云：左上角暖阳 + 轻柔飘动的白云
-    gGfx.fillRect(1, 0, 3, 3, 255, 205, 30);
-    gGfx.setPixel(0, 1, 255, 140, 0);
+    // ⛅ 多云（区分昼夜太阳/月亮 + 柔光立体白云）
+    if (isDay) {
+      gGfx.fillRect(1, 0, 3, 3, 255, 195, 25);
+      gGfx.setPixel(2, 1, 255, 245, 150);
+    } else {
+      gGfx.setPixel(2, 0, 255, 225, 110);
+      gGfx.setPixel(1, 1, 255, 225, 110);
+      gGfx.setPixel(2, 2, 255, 225, 110);
+      gGfx.setPixel(6, 0, 120, 170, 255);
+    }
     int ox = (step == 1 || step == 2) ? 1 : 0;
-    gGfx.fillRect(2 + ox, 3, 4, 1, 220, 235, 255);
-    gGfx.fillRect(1 + ox, 4, 6, 2, 200, 225, 255);
-    gGfx.fillRect(2 + ox, 6, 4, 1, 160, 195, 230);
+    gGfx.fillRect(2 + ox, 3, 3, 1, 235, 245, 255);
+    gGfx.fillRect(1 + ox, 4, 6, 1, 195, 225, 255);
+    gGfx.fillRect(1 + ox, 5, 6, 1, 130, 175, 225);
+    gGfx.fillRect(2 + ox, 6, 4, 1, 90, 135, 190);
   } else if (code == 3) {
-    // ☁️ 阴天：层叠柔云轻摆
+    // ☁️ 阴天：三层立体柔云轻摆
     int ox = (step == 1 || step == 2) ? 1 : 0;
-    gGfx.fillRect(2 + ox, 2, 4, 1, 165, 185, 210);
-    gGfx.fillRect(1 + ox, 3, 6, 2, 130, 155, 185);
-    gGfx.fillRect(0 + ox, 5, 7, 1, 100, 125, 155);
+    gGfx.fillRect(2 + ox, 2, 3, 1, 210, 225, 245);
+    gGfx.fillRect(1 + ox, 3, 6, 1, 160, 185, 215);
+    gGfx.fillRect(0 + ox, 4, 7, 1, 115, 145, 180);
+    gGfx.fillRect(1 + ox, 5, 5, 1, 80, 108, 145);
   } else if (isFog) {
-    // 🌫️ 雾天：水平雾带缓慢漂移
+    // 🌫️ 雾：渐变呼吸雾带
     int ox = (step & 1);
-    gGfx.fillRect(0 + ox, 1, 6, 1, 150, 175, 195);
-    gGfx.fillRect(2 - ox, 3, 6, 1, 185, 205, 220);
-    gGfx.fillRect(0 + ox, 5, 6, 1, 135, 160, 180);
-    gGfx.fillRect(1 + ox, 7, 5, 1, 110, 135, 155);
+    uint8_t m1 = (uint8_t)(120 + breath * 80);
+    uint8_t m2 = (uint8_t)(195 - breath * 65);
+    gGfx.fillRect(0 + ox, 1, 6, 1, m1, (uint8_t)(m1 + 15), (uint8_t)(m1 + 30));
+    gGfx.fillRect(2 - ox, 3, 6, 1, m2, (uint8_t)(m2 + 12), (uint8_t)(m2 + 25));
+    gGfx.fillRect(0 + ox, 5, 6, 1, m1, (uint8_t)(m1 + 10), (uint8_t)(m1 + 25));
+    gGfx.fillRect(1 + ox, 7, 5, 1, 85, 110, 135);
   } else if (isRain) {
-    // 🌧️ 下雨：云层 + 动态下落蓝雨滴
-    gGfx.fillRect(2, 0, 4, 1, 170, 195, 225);
-    gGfx.fillRect(1, 1, 6, 2, 130, 160, 200);
+    // 🌧️ 下雨：立体蓝灰云 + 拖尾下落水蓝雨滴
+    gGfx.fillRect(2, 0, 4, 1, 175, 200, 230);
+    gGfx.fillRect(1, 1, 6, 1, 125, 155, 195);
+    gGfx.fillRect(1, 2, 6, 1, 85, 115, 160);
     int r1 = 4 + (step % 4);
     int r2 = 4 + ((step + 2) % 4);
     int r3 = 4 + ((step + 1) % 4);
-    gGfx.setPixel(1, r1, 40, 170, 255);
-    gGfx.setPixel(4, r2, 0, 210, 255);
-    gGfx.setPixel(6, r3, 60, 160, 255);
+    gGfx.setPixel(1, r1, 45, 200, 255);
+    if (r1 > 4) gGfx.setPixel(1, r1 - 1, 15, 75, 145);
+    gGfx.setPixel(4, r2, 0, 225, 255);
+    if (r2 > 4) gGfx.setPixel(4, r2 - 1, 15, 75, 145);
+    gGfx.setPixel(6, r3, 65, 185, 255);
+    if (r3 > 4) gGfx.setPixel(6, r3 - 1, 15, 75, 145);
   } else if (isSnow) {
-    // ❄️ 下雪：浅云 + 冰蓝白雪花飘落
-    gGfx.fillRect(2, 0, 4, 1, 210, 230, 255);
-    gGfx.fillRect(1, 1, 6, 2, 180, 210, 245);
+    // ❄️ 下雪：霜白云 + 晶莹飘落雪花
+    gGfx.fillRect(2, 0, 4, 1, 220, 238, 255);
+    gGfx.fillRect(1, 1, 6, 2, 165, 205, 245);
     int s1 = 4 + (step % 4);
     int s2 = 4 + ((step + 2) % 4);
-    gGfx.setPixel(1 + (step & 1), s1, 235, 248, 255);
-    gGfx.setPixel(5 - (step & 1), s2, 160, 225, 255);
+    gGfx.setPixel(1 + (step & 1), s1, 240, 252, 255);
+    gGfx.setPixel(5 - (step & 1), s2, 140, 220, 255);
     gGfx.setPixel(3, 4 + ((step + 1) % 4), 255, 255, 255);
   } else if (isStorm) {
-    // ⛈️ 雷暴：深云 + 偶尔闪现黄色闪电
-    gGfx.fillRect(2, 0, 4, 1, 120, 110, 155);
-    gGfx.fillRect(1, 1, 6, 2, 95, 85, 135);
+    // ⛈️ 雷暴：深紫云 + 锐利金色闪电
+    gGfx.fillRect(2, 0, 4, 1, 125, 115, 165);
+    gGfx.fillRect(1, 1, 6, 2, 85, 78, 130);
     bool flash = ((now / 180) % 9 == 0) || ((now / 180) % 9 == 2);
     if (flash) {
-      gGfx.setPixel(4, 3, 255, 235, 40);
-      gGfx.setPixel(3, 4, 255, 245, 90);
-      gGfx.setPixel(4, 5, 255, 220, 30);
-      gGfx.setPixel(3, 6, 255, 200, 10);
-      gGfx.setPixel(2, 7, 255, 170, 0);
+      gGfx.setPixel(4, 3, 255, 245, 95);
+      gGfx.setPixel(3, 4, 255, 230, 35);
+      gGfx.setPixel(4, 5, 255, 215, 25);
+      gGfx.setPixel(3, 6, 255, 180, 10);
+      gGfx.setPixel(2, 7, 255, 140, 0);
     } else {
-      gGfx.setPixel(2, 4 + (step % 3), 60, 140, 255);
-      gGfx.setPixel(5, 4 + ((step + 2) % 3), 60, 140, 255);
+      gGfx.setPixel(2, 4 + (step % 3), 55, 150, 255);
+      gGfx.setPixel(6, 4 + ((step + 2) % 3), 55, 150, 255);
     }
   } else {
     gGfx.drawIcon(8, 0, 0);
   }
 }
 
+// 💧 湿度专属 8x8 动态立体水滴图标
+inline void drawDropIcon(uint32_t now) {
+  float breath = 0.5f + 0.5f * sinf(now * 0.004f);
+  static const uint8_t drop[8][8] PROGMEM = {
+    {0,0,0,1,0,0,0,0},
+    {0,0,1,2,1,0,0,0},
+    {0,1,3,2,2,1,0,0},
+    {0,1,3,2,2,2,1,0},
+    {1,2,3,2,2,2,1,0},
+    {1,2,2,2,2,1,1,0},
+    {0,1,1,1,1,1,0,0},
+    {0,0,0,0,0,0,0,0}
+  };
+  uint8_t hi = (uint8_t)(180 + breath * 75);
+  for (int y = 0; y < 8; y++) {
+    for (int x = 0; x < 8; x++) {
+      uint8_t p = pgm_read_byte(&drop[y][x]);
+      if (p == 1) gGfx.setPixel(x, y, 15, 135, 255);
+      else if (p == 2) gGfx.setPixel(x, y, 45, 210, 255);
+      else if (p == 3) gGfx.setPixel(x, y, hi, 248, 255);
+    }
+  }
+}
+
 inline void renderWeather(uint32_t now) {
   gGfx.clear();
   if (!gWeather.valid) {
-    drawWeatherIcon(now, 1);
+    drawWeatherIcon(now, 1, true);
     uint8_t pulse = 130 + (uint8_t)(sinf(now * 0.005f) * 90.0f);
-    gGfx.drawText3x5(10, 1, "SYNC", 0, pulse, 255);
-    int bar = (int)((now / 120) % 20) + 1;
-    gGfx.fillRect(10, 7, bar, 1, 0, 200, 255);
+    gGfx.drawText3x5(11, 2, "SYNC", 0, pulse, 255);
     return;
   }
 
-  drawWeatherIcon(now, gWeather.wmoCode);
-
-  bool showHum = (gWeather.showHumUntilMs > now) || (((now / 1000) % 10) >= 7);
+  bool showHum = (gWeather.showHumUntilMs > now) || (((now / 1000) % 11) >= 8);
   if (showHum) {
-    char hbuf[10];
-    snprintf(hbuf, sizeof(hbuf), "H:%d%%", (int)gWeather.humidity);
-    gGfx.drawText3x5(10, 1, hbuf, 70, 225, 255);
-  } else {
-    int tInt = (int)roundf(gWeather.temp);
-    uint8_t tr = 80, tg = 235, tb = 160;
-    if (tInt <= 0) { tr = 110; tg = 225; tb = 255; }
-    else if (tInt <= 15) { tr = 40; tg = 200; tb = 255; }
-    else if (tInt <= 26) { tr = 90; tg = 240; tb = 120; }
-    else { tr = 255; tg = 120; tb = 40; }
-
-    char tbuf[8];
-    snprintf(tbuf, sizeof(tbuf), "%d", tInt);
-    int len = strlen(tbuf);
-    int totalW = len * 4 + 6; // digits + 2px degree + 1px gap + 3px 'C'
-    int startX = 10 + (22 - totalW) / 2;
-    if (startX < 9) startX = 9;
-    int cx = startX;
-    for (int i = 0; i < len; i++) {
-      cx += gGfx.drawChar3x5(cx, 1, tbuf[i], tr, tg, tb);
+    drawDropIcon(now);
+    char hbuf[8];
+    snprintf(hbuf, sizeof(hbuf), "%d%%", (int)gWeather.humidity);
+    int16_t tw = measureText4x6(hbuf);
+    int16_t cx = 10 + (22 - tw) / 2;
+    if (cx < 9) cx = 9;
+    for (const char* p = hbuf; *p; p++) {
+      cx += drawChar4x6Grad(cx, 1, *p, 185, 250, 255, 20, 155, 255);
     }
-    // 2x2 像素温度圆圈符号 °
-    gGfx.fillRect(cx, 1, 2, 2, 255, 225, 90);
-    gGfx.drawChar3x5(cx + 3, 1, 'C', tr, tg, tb);
-  }
+  } else {
+    drawWeatherIcon(now, gWeather.wmoCode, gWeather.isDay);
+    int tInt = (int)roundf(gWeather.temp);
+    // 按冷暖温度区间动态匹配柔和上下渐变配色
+    uint8_t r1, g1, b1, r2, g2, b2;
+    if (tInt <= 0)       { r1 = 220; g1 = 248; b1 = 255; r2 = 45;  g2 = 175; b2 = 255; } // 冰川蓝白
+    else if (tInt <= 14) { r1 = 155; g1 = 245; b1 = 255; r2 = 30;  g2 = 140; b2 = 255; } // 晴空青蓝
+    else if (tInt <= 25) { r1 = 225; g1 = 255; b1 = 140; r2 = 30;  g2 = 225; b2 = 130; } // 舒适薄荷金
+    else if (tInt <= 31) { r1 = 255; g1 = 235; b1 = 100; r2 = 255; g2 = 120; b2 = 25;  } // 暖阳琥珀橙
+    else                 { r1 = 255; g1 = 195; b1 = 70;  r2 = 255; g2 = 45;  b2 = 55;  } // 炽热熔岩红
 
-  // 底部湿度能量条 (x=10..29)
-  int humBars = constrain((int)gWeather.humidity * 20 / 100, 1, 20);
-  gGfx.fillRect(10, 7, 20, 1, 14, 24, 42);
-  gGfx.fillRect(10, 7, humBars, 1, 0, 180, 235);
+    char tbuf[10];
+    snprintf(tbuf, sizeof(tbuf), "%doC", tInt); // 'o' 对应 3x3 空心 ° 符号
+    int16_t tw = measureText4x6(tbuf);
+    int16_t cx = 10 + (22 - tw) / 2;
+    if (cx < 9) cx = 9;
+    for (const char* p = tbuf; *p; p++) {
+      if (*p == 'o') {
+        cx += drawChar4x6Grad(cx, 1, 'o', 255, 240, 175, 255, 200, 95);
+      } else {
+        cx += drawChar4x6Grad(cx, 1, *p, r1, g1, b1, r2, g2, b2);
+      }
+    }
+  }
 }

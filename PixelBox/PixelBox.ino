@@ -70,7 +70,7 @@ static bool fetchWeatherNow() {
 
   char path[180];
   snprintf(path, sizeof(path),
-           "/v1/forecast?latitude=%.4f&longitude=%.4f&current=temperature_2m,relative_humidity_2m,weather_code&timezone=auto",
+           "/v1/forecast?latitude=%.4f&longitude=%.4f&current=temperature_2m,relative_humidity_2m,weather_code,is_day&timezone=auto",
            gCfg.weatherLat, gCfg.weatherLon);
   client.print(F("GET "));
   client.print(path);
@@ -103,6 +103,7 @@ static bool fetchWeatherNow() {
   gWeather.temp = cur["temperature_2m"].as<float>();
   gWeather.humidity = (int8_t)constrain((int)roundf(cur["relative_humidity_2m"].as<float>()), 0, 100);
   gWeather.wmoCode = (uint8_t)(cur["weather_code"] | 0);
+  gWeather.isDay = (cur["is_day"] | 1) != 0;
   gWeather.valid = true;
   gWeather.lastFetchMs = millis();
   gWeather.needFetch = false;
@@ -393,6 +394,7 @@ static void setupRoutes() {
     doc["weatherTemp"] = gWeather.temp;
     doc["weatherHum"] = gWeather.humidity;
     doc["weatherCode"] = gWeather.wmoCode;
+    doc["weatherIsDay"] = gWeather.isDay;
     doc["ap"] = gApMode;
     doc["screenOn"] = gScreenOn;
     doc["ip"] = gApMode ? WiFi.softAPIP().toString() : WiFi.localIP().toString();
@@ -875,6 +877,7 @@ static void setupRoutes() {
     doc["temp"] = gWeather.temp;
     doc["hum"] = gWeather.humidity;
     doc["code"] = gWeather.wmoCode;
+    doc["isDay"] = gWeather.isDay;
     doc["city"] = gCfg.weatherCity;
     doc["msg"] = ok ? "天气已刷新!" : "天气拉取失败，请检查网络连接";
     String out;

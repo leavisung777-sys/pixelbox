@@ -83,9 +83,9 @@ struct PixelBoxConfig {
 
   // 实时天气 (Open-Meteo 免 Key 轻量 HTTP 接口)
   bool weatherEnabled = true;
-  char weatherCity[28] = "Beijing";
-  float weatherLat = 39.9042f;
-  float weatherLon = 116.4074f;
+  char weatherCity[48] = "北京市·海淀区";
+  float weatherLat = 39.9593f;
+  float weatherLon = 116.2981f;
 };
 
 struct WeatherState {
@@ -93,6 +93,7 @@ struct WeatherState {
   float temp = 0.0f;
   int8_t humidity = 0;
   uint8_t wmoCode = 0;
+  bool isDay = true;
   uint32_t lastFetchMs = 0;
   bool needFetch = true;
   uint32_t showHumUntilMs = 0;
