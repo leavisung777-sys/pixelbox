@@ -390,8 +390,15 @@ inline bool parseConfigFile(const char* path) {
   gCfg.nightBright = constrain((int)(doc["nightBright"] | 8), 5, 40);
   gCfg.soundEnabled = doc["soundEnabled"] | false;
   gCfg.volume = constrain((int)(doc["volume"] | 18), 0, 30);
-  gCfg.dfRxPin = doc["dfRxPin"] | 14;
-  gCfg.dfTxPin = doc["dfTxPin"] | 13;
+  gCfg.dfRxPin = doc["dfRxPin"] | 13;
+  gCfg.dfTxPin = doc["dfTxPin"] | 14;
+  gCfg.carouselEnabled = doc["carouselEnabled"] | false;
+  gCfg.carouselMask = doc["carouselMask"] | 0x87;
+  gCfg.carouselSec = (uint16_t)constrain((int)(doc["carouselSec"] | 15), 5, 300);
+  gCfg.weatherEnabled = doc["weatherEnabled"] | true;
+  strlcpy(gCfg.weatherCity, doc["weatherCity"] | "Beijing", sizeof(gCfg.weatherCity));
+  gCfg.weatherLat = doc["weatherLat"] | 39.9042f;
+  gCfg.weatherLon = doc["weatherLon"] | 116.4074f;
   return true;
 }
 
@@ -434,6 +441,13 @@ inline void saveConfig() {
   doc["volume"] = gCfg.volume;
   doc["dfRxPin"] = gCfg.dfRxPin;
   doc["dfTxPin"] = gCfg.dfTxPin;
+  doc["carouselEnabled"] = gCfg.carouselEnabled;
+  doc["carouselMask"] = gCfg.carouselMask;
+  doc["carouselSec"] = gCfg.carouselSec;
+  doc["weatherEnabled"] = gCfg.weatherEnabled;
+  doc["weatherCity"] = gCfg.weatherCity;
+  doc["weatherLat"] = gCfg.weatherLat;
+  doc["weatherLon"] = gCfg.weatherLon;
 
   File f = LittleFS.open("/config.tmp", "w");
   if (!f) return;

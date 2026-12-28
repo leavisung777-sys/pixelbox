@@ -7,6 +7,13 @@ static const char INDEX_HTML[] PROGMEM = R"rawliteral(<!DOCTYPE html>
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<meta name="theme-color" content="#090d16">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="PixelBox">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" type="image/svg+xml" href="/icon.svg">
+<link rel="apple-touch-icon" href="/icon.svg">
 <title>PixelBox 极客像素盒</title>
 <style>
 :root{--bg:#090d16;--card:#131b2e;--card2:#1a2540;--bd:#253456;--acc:#00e5ff;--acc2:#a855f7;--txt:#f1f5f9;--sub:#94a3b8;--ok:#22c55e;--warn:#f59e0b;--err:#ef4444}
@@ -113,6 +120,7 @@ input[type=color]{width:36px;height:32px;border:none;background:none;cursor:poin
         <button class="mbtn" data-m="4" onclick="setMode(4)">💬 滚动弹幕</button>
         <button class="mbtn" data-m="5" onclick="setMode(5)">🎨 手绘画板</button>
         <button class="mbtn" data-m="6" onclick="setMode(6)">👾 复古游戏</button>
+        <button class="mbtn" data-m="7" onclick="setMode(7)">🌤️ 实时天气</button>
       </div>
     </div>
 
@@ -261,6 +269,76 @@ input[type=color]{width:36px;height:32px;border:none;background:none;cursor:poin
       </div>
       <div class="hint" style="text-align:center">已开启低延迟触控与按住连发；也可直接用实体左/右键玩，中键切换游戏。</div>
     </div>
+
+    <!-- 模式 7: 实时天气专属 -->
+    <div id="sub-7" class="card subpanel">
+      <h3>🌤️ 实时天气（Open-Meteo 免 Key）
+        <button class="btn sec" style="padding:5px 10px;font-size:12px" onclick="refreshWeather()">🔄 立即刷新</button>
+      </h3>
+      <div class="row" style="background:#0b1120;border:1px solid #243356;border-radius:10px;padding:9px 11px;justify-content:space-between">
+        <span id="wSummary" style="font-size:14px;font-weight:700;color:#e2e8f0">正在等待天气同步...</span>
+        <span class="hint">每 15 分钟自动更新</span>
+      </div>
+      <div class="row">
+        <label>常用城市</label>
+        <select id="wPreset" onchange="pickCityPreset(this.value)">
+          <option value="">-- 快捷选择城市 --</option>
+          <option value="Beijing,39.9042,116.4074">北京</option>
+          <option value="Shanghai,31.2304,121.4737">上海</option>
+          <option value="Guangzhou,23.1291,113.2644">广州</option>
+          <option value="Shenzhen,22.5431,114.0579">深圳</option>
+          <option value="Hangzhou,30.2741,120.1551">杭州</option>
+          <option value="Nanjing,32.0603,118.7969">南京</option>
+          <option value="Chengdu,30.5728,104.0668">成都</option>
+          <option value="Chongqing,29.5630,106.5516">重庆</option>
+          <option value="Wuhan,30.5928,114.3055">武汉</option>
+          <option value="Xian,34.3416,108.9398">西安</option>
+          <option value="Suzhou,31.2989,120.5853">苏州</option>
+          <option value="Changsha,28.2282,112.9388">长沙</option>
+          <option value="Qingdao,36.0671,120.3826">青岛</option>
+          <option value="Xiamen,24.4798,118.0894">厦门</option>
+          <option value="HongKong,22.3193,114.1694">香港</option>
+          <option value="Taipei,25.0330,121.5654">台北</option>
+          <option value="Tokyo,35.6762,139.6503">东京</option>
+          <option value="Singapore,1.3521,103.8198">新加坡</option>
+          <option value="London,51.5072,-0.1276">伦敦</option>
+          <option value="NewYork,40.7128,-74.0060">纽约</option>
+        </select>
+      </div>
+      <div class="row">
+        <input type="text" id="wSearch" placeholder="搜索全球任意城市（如 哈尔滨 / 昆明 / Paris）">
+        <button class="btn sec" onclick="searchCity()">🔍 搜城市</button>
+      </div>
+      <div id="cityList" class="wlist"></div>
+      <div class="row">
+        <label>名称</label><input type="text" id="wCity" value="Beijing" style="max-width:110px">
+        <label>纬度</label><input type="number" id="wLat" step="0.0001" value="39.9042" style="max-width:96px">
+        <label>经度</label><input type="number" id="wLon" step="0.0001" value="116.4074" style="max-width:96px">
+        <button class="btn ok" onclick="saveWeather()">应用并刷新</button>
+      </div>
+      <div class="hint">点阵屏自动在「温度」与「湿度」间轮换；按左键立即切湿度，按右键立即刷新天气。</div>
+    </div>
+
+    <!-- 多模式自动轮播 -->
+    <div class="card">
+      <h3>🔁 多模式自动轮播
+        <label style="font-size:12px;color:var(--txt)"><input type="checkbox" id="cEn" onchange="saveCarousel()"> 开启轮播</label>
+      </h3>
+      <div class="row">
+        <label><input type="checkbox" id="cM0" onchange="saveCarousel()"> 时钟</label>
+        <label><input type="checkbox" id="cM1" onchange="saveCarousel()"> 宠物</label>
+        <label><input type="checkbox" id="cM2" onchange="saveCarousel()"> 动效</label>
+        <label><input type="checkbox" id="cM7" onchange="saveCarousel()"> 天气</label>
+        <label><input type="checkbox" id="cM4" onchange="saveCarousel()"> 弹幕</label>
+        <label><input type="checkbox" id="cM5" onchange="saveCarousel()"> 画板</label>
+      </div>
+      <div class="row">
+        <label>每页停留(秒)</label>
+        <input type="range" id="cSec" min="5" max="120" value="15" oninput="$('cSecVal').textContent=this.value+'s'" onchange="saveCarousel()">
+        <span id="cSecVal" style="width:38px;text-align:right;font-weight:700">15s</span>
+      </div>
+      <div class="hint">番茄钟计时中或玩小游戏时会自动暂停轮播，绝不打断你的专注或操作。</div>
+    </div>
   </div>
 
   <!-- 硬件与系统 -->
@@ -287,12 +365,31 @@ input[type=color]{width:36px;height:32px;border:none;background:none;cursor:poin
     </div>
 
     <div class="card">
-      <h3>🕐 DS1307 / DS3231 离线硬件时钟 & 🔗 固定域名</h3>
+      <h3>🕐 离线硬件时钟 & 🌍 时区 / 固定域名</h3>
       <div class="row" style="justify-content:space-between">
         <span id="rtcInfo" class="hint">正在检测硬件 RTC 模块...</span>
         <button class="btn sec" onclick="syncRtc()">🔄 立即校准写入</button>
       </div>
+      <div class="row">
+        <label>时区 (UTC)</label>
+        <select id="tzOff" onchange="api('/api/set',{tzOffset:+this.value,save:true})">
+          <option value="-8">UTC-8 (洛杉矶)</option><option value="-5">UTC-5 (纽约)</option>
+          <option value="0">UTC+0 (伦敦)</option><option value="1">UTC+1 (柏林/巴黎)</option>
+          <option value="7">UTC+7 (曼谷)</option><option value="8" selected>UTC+8 (北京/上海/台北)</option>
+          <option value="9">UTC+9 (东京/首尔)</option><option value="10">UTC+10 (悉尼)</option>
+        </select>
+      </div>
       <div class="hint">局域网固定访问地址：<b><a href="http://pixelbox.local" style="color:var(--acc);text-decoration:none">http://pixelbox.local</a></b>（即使路由器重新分配了 IP 也能直接访问）。</div>
+    </div>
+
+    <div class="card">
+      <h3>💾 配置与像素画板备份 / 恢复</h3>
+      <div class="row">
+        <a href="/api/backup" download="pixelbox-backup.json" class="btn ok" style="text-decoration:none">📥 导出 JSON 备份</a>
+        <button class="btn sec" onclick="$('restoreFile').click()">📤 导入备份恢复</button>
+        <input type="file" id="restoreFile" accept=".json,application/json" style="display:none" onchange="importBackup(this)">
+      </div>
+      <div class="hint">导出包含全部模式设置与当前 8×32 手绘画板（自动剔除 Wi-Fi 密码保证安全）。📱 手机浏览器点「添加到主屏幕」可获得 PixelBox 专属桌面图标与全屏体验。</div>
     </div>
 
     <div class="card">
@@ -348,8 +445,8 @@ input[type=color]{width:36px;height:32px;border:none;background:none;cursor:poin
         <button class="btn danger" onclick="api('/api/audio',{stop:1})">⏹ 停止</button>
       </div>
       <div class="row">
-        <label>RX(GPIO)</label><input type="number" id="dfRx" value="14" style="max-width:68px">
-        <label>TX(GPIO)</label><input type="number" id="dfTx" value="13" style="max-width:68px">
+        <label>RX(GPIO)</label><input type="number" id="dfRx" value="13" style="max-width:68px">
+        <label>TX(GPIO)</label><input type="number" id="dfTx" value="14" style="max-width:68px">
         <button class="btn ok" onclick="saveAudio()">保存音频设置</button>
       </div>
     </div>
@@ -379,7 +476,7 @@ input[type=color]{width:36px;height:32px;border:none;background:none;cursor:poin
 
 <script>
 const $=id=>document.getElementById(id);
-const MODE_NAMES=['⏰ 炫彩时钟','🐱 赛博宠物','✨ 炫酷动效','🍅 番茄钟','💬 滚动弹幕','🎨 手绘画板','👾 复古游戏'];
+const MODE_NAMES=['⏰ 炫彩时钟','🐱 赛博宠物','✨ 炫酷动效','🍅 番茄钟','💬 滚动弹幕','🎨 手绘画板','👾 复古游戏','🌤️ 实时天气'];
 const PAL=['#00e5ff','#ff2d55','#ff9500','#ffd60a','#30d158','#5e5ce6','#bf5af2','#ff6482','#ffffff','#64d2ff','#a2845e','#000000'];
 
 let curMode=-1, curGame=0, curFx=0, screenOn=true;
@@ -730,6 +827,89 @@ function saveWifi(){
   if(!$('wSsid').value) return toast('请输入 Wi-Fi 名称');
   api('/api/wifi',{ssid:$('wSsid').value,pass:$('wPass').value});
 }
+function wmoText(code){
+  if(code===0) return '☀️ 晴';
+  if(code<=2) return '⛅ 多云';
+  if(code===3) return '☁️ 阴';
+  if(code===45||code===48) return '🌫️ 雾';
+  if((code>=51&&code<=67)||(code>=80&&code<=82)) return '🌧️ 雨';
+  if((code>=71&&code<=77)||(code>=85&&code<=86)) return '❄️ 雪';
+  if(code>=95) return '⛈️ 雷暴';
+  return '🌤️ 天气';
+}
+function renderWeatherSummary(city, valid, temp, hum, code){
+  const el=$('wSummary');
+  if(!valid){ el.textContent=(city||'当前位置')+' · 尚未同步（点右上角立即刷新）'; return; }
+  el.textContent=`${city||'当前位置'} · ${wmoText(code)} · ${Number(temp).toFixed(1)}°C · 湿度 ${hum}%`;
+}
+function pickCityPreset(val){
+  if(!val) return;
+  const [name,lat,lon]=val.split(',');
+  $('wCity').value=name; $('wLat').value=lat; $('wLon').value=lon;
+  saveWeather();
+}
+async function searchCity(){
+  const q=$('wSearch').value.trim(), box=$('cityList');
+  if(!q) return toast('请输入城市名称');
+  box.innerHTML='<div class="hint">⏳ 正在查询全球城市坐标...</div>';
+  try{
+    const r=await fetch('https://geocoding-api.open-meteo.com/v1/search?count=5&language=zh&name='+encodeURIComponent(q));
+    const d=await r.json();
+    if(!d.results||!d.results.length){ box.innerHTML='<div class="hint">未找到该城市，可换英文拼音或手动填经纬度</div>'; return; }
+    box.innerHTML=d.results.map(x=>{
+      const nm=(x.name||'').replace(/"/g,'');
+      const sub=[x.admin1,x.country].filter(Boolean).join(' · ');
+      return `<div class="witem" data-n="${nm}" data-la="${x.latitude.toFixed(4)}" data-lo="${x.longitude.toFixed(4)}" onclick="applySearchedCity(this)"><span>📍 ${nm} <small style="color:var(--sub)">${sub}</small></span><span class="hint">${x.latitude.toFixed(2)}, ${x.longitude.toFixed(2)}</span></div>`;
+    }).join('');
+  }catch(e){ box.innerHTML='<div class="hint">城市搜索需要公网连接，也可直接从上方快捷选择或填经纬度</div>'; }
+}
+function applySearchedCity(el){
+  $('wCity').value=el.dataset.n; $('wLat').value=el.dataset.la; $('wLon').value=el.dataset.lo;
+  $('cityList').innerHTML='';
+  saveWeather();
+}
+async function saveWeather(){
+  await api('/api/set',{
+    mode:7, weatherEnabled:true,
+    weatherCity:$('wCity').value||'City',
+    weatherLat:parseFloat($('wLat').value)||39.9042,
+    weatherLon:parseFloat($('wLon').value)||116.4074,
+    save:true
+  });
+  refreshWeather();
+}
+async function refreshWeather(){
+  toast('正在刷新实时天气...');
+  const d=await api('/api/weather/refresh',{});
+  if(d) renderWeatherSummary(d.city, d.valid, d.temp, d.hum, d.code);
+}
+
+function saveCarousel(){
+  let mask=0;
+  [0,1,2,4,5,7].forEach(i=>{ if($('cM'+i)&&$('cM'+i).checked) mask|=(1<<i); });
+  api('/api/set',{
+    carouselEnabled:$('cEn').checked,
+    carouselMask:mask,
+    carouselSec:+$('cSec').value||15,
+    save:true
+  });
+}
+
+async function importBackup(input){
+  const file=input.files&&input.files[0];
+  input.value='';
+  if(!file) return;
+  try{
+    const txt=await file.text();
+    JSON.parse(txt);
+    if(!confirm('确认用该备份文件恢复全部设置与像素画板？（当前 Wi-Fi 不会被覆盖）')) return;
+    const r=await fetch('/api/restore',{method:'POST',headers:{'Content-Type':'application/json'},body:txt});
+    const d=await r.json();
+    if(d.msg) toast(d.msg);
+    if(d.ok) setTimeout(()=>{ init(); syncCanvasFromDevice(); }, 250);
+  }catch(e){ toast('备份文件无效，请选择导出的 JSON 文件'); }
+}
+
 function saveNight(persist){
   api('/api/set',{
     nightEnabled:$('nEn').checked,
@@ -798,6 +978,15 @@ async function init(){
   if(c.nightEnd) $('nEnd').value=c.nightEnd;
   $('nAct').value=c.nightAction||0;
   $('nBri').value=c.nightBright||8; $('nBriVal').textContent=$('nBri').value;
+  if($('tzOff') && c.tzOffset!==undefined) $('tzOff').value=String(c.tzOffset);
+  $('cEn').checked=!!c.carouselEnabled;
+  const cm=(c.carouselMask!==undefined)?c.carouselMask:0x87;
+  [0,1,2,4,5,7].forEach(i=>{ if($('cM'+i)) $('cM'+i).checked=!!(cm&(1<<i)); });
+  $('cSec').value=c.carouselSec||15; $('cSecVal').textContent=$('cSec').value+'s';
+  $('wCity').value=c.weatherCity||'Beijing';
+  if(c.weatherLat!==undefined) $('wLat').value=Number(c.weatherLat).toFixed(4);
+  if(c.weatherLon!==undefined) $('wLon').value=Number(c.weatherLon).toFixed(4);
+  renderWeatherSummary(c.weatherCity, c.weatherValid, c.weatherTemp, c.weatherHum, c.weatherCode);
   renderRtcInfo(c);
   $('wSsid').value=c.wifiSsid||'';
   $('apBanner').style.display=c.ap?'block':'none';

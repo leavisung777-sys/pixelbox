@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#090d16">
+<title>⚡ PixelBox 网页一键刷机工具</title>
+<script type="module" src="https://unpkg.com/esp-web-tools@10/dist/web/install-button.js?module"></script>
+<style>
+:root{--bg:#090d16;--card:#131b2e;--card2:#1a2540;--bd:#253456;--acc:#00e5ff;--acc2:#a855f7;--txt:#f1f5f9;--sub:#94a3b8;--ok:#22c55e;--warn:#f59e0b}
+*{box-sizing:border-box;margin:0;padding:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif}
+body{background:radial-gradient(circle at 80% 0%,#1a264a,var(--bg) 55%);color:var(--txt);min-height:100vh;padding:22px 14px 56px;line-height:1.6}
+.wrap{max-width:780px;margin:0 auto}
+.hero{background:var(--card);border:1px solid var(--bd);border-radius:18px;padding:26px 22px;text-align:center;margin-bottom:16px;box-shadow:0 12px 36px rgba(0,229,255,.08)}
+.title{font-size:28px;font-weight:900;background:linear-gradient(90deg,var(--acc),var(--acc2));-webkit-background-clip:text;-webkit-text-fill-color:transparent;margin-bottom:8px}
+.sub{color:var(--sub);font-size:14.5px;margin-bottom:16px}
+.badges{display:flex;justify-content:center;gap:8px;flex-wrap:wrap;margin-bottom:20px}
+.pill{font-size:12px;padding:4px 11px;border-radius:99px;background:var(--card2);border:1px solid #2e426c;color:#cbd5e1;font-weight:600}
+.pill.ok{background:#0f2b22;border-color:#1f6448;color:#86efac}
+.actions{display:flex;justify-content:center;align-items:center;gap:12px;flex-wrap:wrap;margin-top:8px}
+.flash-btn{padding:14px 28px;border:none;border-radius:12px;background:linear-gradient(135deg,#0284c7,#7c3aed);color:#fff;font-size:16px;font-weight:800;cursor:pointer;box-shadow:0 6px 24px rgba(14,165,233,.35);transition:.15s}
+.flash-btn:hover{transform:translateY(-1px);box-shadow:0 10px 28px rgba(14,165,233,.45)}
+.flash-btn:active{transform:scale(.97)}
+.sec-btn{display:inline-block;padding:12px 18px;border-radius:12px;background:var(--card2);border:1px solid #354b7a;color:var(--txt);text-decoration:none;font-size:14px;font-weight:700}
+.sec-btn:hover{border-color:var(--acc)}
+.warn-box{margin-top:14px;padding:11px 14px;border-radius:10px;background:#2a1f09;border:1px solid var(--warn);color:#fde68a;font-size:13px;display:inline-block;text-align:left}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:16px;padding:18px 20px;margin-bottom:14px}
+.card h2{font-size:16px;color:var(--acc);margin-bottom:12px}
+.steps{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+@media(max-width:640px){.steps{grid-template-columns:1fr}}
+.step{background:#0c1324;border:1px solid #233357;border-radius:12px;padding:13px}
+.step b{display:block;color:#fff;font-size:14px;margin-bottom:5px}
+.step p{color:var(--sub);font-size:13px}
+.list{padding-left:18px;color:#cbd5e1;font-size:13.5px}
+.list li{margin-bottom:6px}
+.diagram{width:100%;height:auto;border-radius:10px;border:1px solid #233357;margin-top:10px;display:block}
+footer{text-align:center;color:var(--sub);font-size:12.5px;margin-top:18px}
+footer a{color:var(--acc);text-decoration:none}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="hero">
+    <div class="title">⚡ PixelBox 网页一键刷机</div>
+    <p class="sub">无需安装 Arduino IDE，插上 USB 数据线即可在浏览器中直接为 ESP8266 (NodeMCU v2) 刷入最新固件</p>
+    <div class="badges">
+      <span class="pill ok" id="verPill">固件版本：加载中...</span>
+      <span class="pill">适用芯片：ESP8266 (4MB Flash)</span>
+      <span class="pill">8 大独立模式 · 全中文 WebUI</span>
+    </div>
+
+    <div class="actions">
+      <esp-web-install-button manifest="manifest.json">
+        <button slot="activate" class="flash-btn">⚡ 连接像素盒并一键刷入固件</button>
+        <div slot="unsupported" class="warn-box">
+          ⚠️ 当前浏览器不支持 Web Serial 串口烧录。<br>
+          请使用 <b>电脑端 Chrome / Edge 浏览器</b> 打开本页面（手机浏览器和 Safari 暂不支持 USB 串口刷机）。
+        </div>
+        <div slot="not-allowed" class="warn-box">
+          ⚠️ 请通过 HTTPS 网址（GitHub Pages）访问本页面以启用串口权限。
+        </div>
+      </esp-web-install-button>
+      <a class="sec-btn" href="firmware/PixelBox.ino.bin" download="PixelBox.ino.bin">⬇️ 下载 .bin（用于 OTA 升级）</a>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>🧭 零基础 3 步完成刷机</h2>
+    <div class="steps">
+      <div class="step">
+        <b>① 用数据线连接电脑</b>
+        <p>使用<b>支持数据传输的 USB 线</b>连接像素盒 ESP8266 开发板。如果选框里找不到 COM 口，请先安装常见的 <b>CH340</b> 或 <b>CP2102</b> 串口驱动。</p>
+      </div>
+      <div class="step">
+        <b>② 点上方按钮一键刷入</b>
+        <p>点击「连接像素盒并一键刷入固件」，在弹窗中选择你的 COM 串口，点击 <b>Install PixelBox</b> 等待约 40 秒即可自动完成。</p>
+      </div>
+      <div class="step">
+        <b>③ 连热点配网开始玩</b>
+        <p>重启后手机连接无密码热点 <b>PixelBox-Setup</b>，访问 <b>192.168.4.1</b> 选家里 2.4GHz Wi-Fi；连网后打开 <b>http://pixelbox.local</b> 畅玩！</p>
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>💡 新手避坑与升级提示</h2>
+    <ul class="list">
+      <li><b>首次安装建议勾选清除数据</b>：若你之前刷过 AWTRIX / PixelIt 等其他项目，在刷机弹窗中勾选「Erase device」可避免旧配置干扰。</li>
+      <li><b>老用户无线升级（OTA）</b>：已经刷过 PixelBox 的玩家无需插 USB 线，点击上方「下载 .bin」后，打开你像素盒的 <code>http://pixelbox.local/update</code> 上传即可无线升级。</li>
+      <li><b>刷完花屏或方向反了？</b>进入网页「⚙️ 硬件与系统 → 屏幕方向校准」切换 0~7 布局保存即可。</li>
+      <li><b>换路由器 / 输错 Wi-Fi 密码？</b>随时同时按住机身<b>左键 + 右键 3 秒</b>，即可强制重开 <code>PixelBox-Setup</code> 配网热点。</li>
+    </ul>
+  </div>
+
+  <div class="card">
+    <h2>🔧 内部硬件结构与引脚参考</h2>
+    <img class="diagram" src="hardware-structure.png" alt="PixelBox 内部硬件结构与接线示意图" onerror="this.style.display='none'">
+  </div>
+
+  <footer>
+    开源仓库：<a href="https://github.com/leavisung777-sys/pixelbox" target="_blank" rel="noopener">github.com/leavisung777-sys/pixelbox</a>
+    · 基于 <a href="https://esphome.github.io/esp-web-tools/" target="_blank" rel="noopener">ESP Web Tools</a> 驱动 · MIT License
+  </footer>
+</div>
+
+<script>
+fetch('version.json',{cache:'no-store'}).then(r=>r.json()).then(v=>{
+  const kb=v.size?(Math.round(v.size/1024)+' KB'):'';
+  document.getElementById('verPill').textContent=`固件版本：${v.version}${kb?' · '+kb:''} · ${v.builtAt||''}`;
+}).catch(()=>{
+  document.getElementById('verPill').textContent='固件版本：ESP8266 Latest';
+});
+</script>
+</body>
+</html>

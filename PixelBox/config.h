@@ -15,7 +15,8 @@ enum AppMode : uint8_t {
   MODE_MARQUEE = 4,   // 自定义滚动弹幕
   MODE_CANVAS = 5,    // 手绘像素画板
   MODE_GAME = 6,      // 复古 8-bit 游戏机
-  MODE_COUNT = 7
+  MODE_WEATHER = 7,   // 实时天气卡片
+  MODE_COUNT = 8
 };
 
 struct PixelBoxConfig {
@@ -69,11 +70,32 @@ struct PixelBoxConfig {
   uint8_t nightAction = 0;      // 0=降为微光亮度, 1=自动息屏
   uint8_t nightBright = 8;      // 5..40
 
-  // DFPlayer Mini (YX5200 / MH2024K-24SS) 可选语音音效模块
+  // DFPlayer Mini (YX5200 / MH2024K-24SS) 可选语音音效模块（兼容 AWTRIX 2.0 底板：RX=D7/13, TX=D5/14）
   bool soundEnabled = false;
   uint8_t volume = 18;          // 0..30
-  int8_t dfRxPin = 14;          // D5 (GPIO14)
-  int8_t dfTxPin = 13;          // D7 (GPIO13)
+  int8_t dfRxPin = 13;          // D7 (GPIO13)
+  int8_t dfTxPin = 14;          // D5 (GPIO14)
+
+  // 多模式自动轮播
+  bool carouselEnabled = false;
+  uint8_t carouselMask = 0x87;  // bit0..7 对应模式 0..7，默认勾选 时钟+宠物+动效+天气
+  uint16_t carouselSec = 15;    // 每个模式停留秒数 (5..300)
+
+  // 实时天气 (Open-Meteo 免 Key 轻量 HTTP 接口)
+  bool weatherEnabled = true;
+  char weatherCity[28] = "Beijing";
+  float weatherLat = 39.9042f;
+  float weatherLon = 116.4074f;
+};
+
+struct WeatherState {
+  bool valid = false;
+  float temp = 0.0f;
+  int8_t humidity = 0;
+  uint8_t wmoCode = 0;
+  uint32_t lastFetchMs = 0;
+  bool needFetch = true;
+  uint32_t showHumUntilMs = 0;
 };
 
 struct NotifyState {
@@ -86,5 +108,6 @@ struct NotifyState {
 };
 
 extern PixelBoxConfig gCfg;
+extern WeatherState gWeather;
 extern NotifyState gNotify;
 extern uint8_t gCanvas[MATRIX_W][MATRIX_H][3];

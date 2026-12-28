@@ -16,6 +16,7 @@
 #include "webui.h"
 
 PixelBoxConfig gCfg;
+WeatherState gWeather;
 NotifyState gNotify;
 uint8_t gCanvas[MATRIX_W][MATRIX_H][3];
 
@@ -47,6 +48,93 @@ volatile bool gNeedSyncRtc = false;
 bool gInNightWindow = false;
 bool gNightOverride = false;
 uint32_t gLastNightCheckMs = 0;
+uint32_t gLastCarouselMs = 0;
+uint32_t gBootConnectedMs = 0;
+
+// 开机短动画 & IP 播报状态
+bool gBootBannerActive = false;
+char gBootBannerText[40] = "";
+uint32_t gBootBannerEndMs = 0;
+
+// PWA 应用图标与清单（存 Flash PROGMEM，手机添加到主屏幕可直接获得像素盒图标与全屏体验）
+static const char PWA_MANIFEST[] PROGMEM = R"rawliteral({"name":"PixelBox 极客像素盒","short_name":"PixelBox","start_url":"/","display":"standalone","background_color":"#090d16","theme_color":"#090d16","icons":[{"src":"/icon.svg","sizes":"any","type":"image/svg+xml","purpose":"any maskable"}]})rawliteral";
+
+static const char PWA_ICON_SVG[] PROGMEM = R"rawliteral(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#00e5ff"/><stop offset="1" stop-color="#a855f7"/></linearGradient></defs><rect width="128" height="128" rx="28" fill="#090d16"/><rect x="8" y="8" width="112" height="112" rx="22" fill="#131b2e" stroke="url(#g)" stroke-width="4"/><g fill="#1e293b"><rect x="18" y="42" width="12" height="12" rx="3"/><rect x="34" y="42" width="12" height="12" rx="3"/><rect x="50" y="42" width="12" height="12" rx="3"/><rect x="66" y="42" width="12" height="12" rx="3"/><rect x="82" y="42" width="12" height="12" rx="3"/><rect x="98" y="42" width="12" height="12" rx="3"/><rect x="18" y="58" width="12" height="12" rx="3"/><rect x="34" y="58" width="12" height="12" rx="3"/><rect x="50" y="58" width="12" height="12" rx="3"/><rect x="66" y="58" width="12" height="12" rx="3"/><rect x="82" y="58" width="12" height="12" rx="3"/><rect x="98" y="58" width="12" height="12" rx="3"/><rect x="18" y="74" width="12" height="12" rx="3"/><rect x="34" y="74" width="12" height="12" rx="3"/><rect x="50" y="74" width="12" height="12" rx="3"/><rect x="66" y="74" width="12" height="12" rx="3"/><rect x="82" y="74" width="12" height="12" rx="3"/><rect x="98" y="74" width="12" height="12" rx="3"/></g><g fill="#00e5ff"><rect x="18" y="42" width="12" height="12" rx="3"/><rect x="34" y="42" width="12" height="12" rx="3"/><rect x="18" y="58" width="12" height="12" rx="3"/><rect x="34" y="58" width="12" height="12" rx="3"/><rect x="18" y="74" width="12" height="12" rx="3"/></g><g fill="#fb7185"><rect x="50" y="58" width="12" height="12" rx="3"/></g><g fill="#a855f7"><rect x="66" y="42" width="12" height="12" rx="3"/><rect x="82" y="42" width="12" height="12" rx="3"/><rect x="66" y="58" width="12" height="12" rx="3"/><rect x="82" y="58" width="12" height="12" rx="3"/><rect x="98" y="58" width="12" height="12" rx="3"/><rect x="66" y="74" width="12" height="12" rx="3"/><rect x="82" y="74" width="12" height="12" rx="3"/><rect x="98" y="74" width="12" height="12" rx="3"/></g></svg>)rawliteral";
+
+// 轻量纯 HTTP 天气拉取（使用 Open-Meteo 免费免 Key 接口，避免 TLS 占用宝贵 RAM/IRAM）
+static bool fetchWeatherNow() {
+  if (gApMode || WiFi.status() != WL_CONNECTED || !gCfg.weatherEnabled) return false;
+  WiFiClient client;
+  client.setTimeout(2200);
+  if (!client.connect("api.open-meteo.com", 80)) return false;
+
+  char path[180];
+  snprintf(path, sizeof(path),
+           "/v1/forecast?latitude=%.4f&longitude=%.4f&current=temperature_2m,relative_humidity_2m,weather_code&timezone=auto",
+           gCfg.weatherLat, gCfg.weatherLon);
+  client.print(F("GET "));
+  client.print(path);
+  client.print(F(" HTTP/1.0\r\nHost: api.open-meteo.com\r\nUser-Agent: PixelBox/2.1\r\nConnection: close\r\n\r\n"));
+
+  uint32_t t0 = millis();
+  while (client.connected() && !client.available() && millis() - t0 < 2500) {
+    delay(5);
+    yield();
+  }
+  if (!client.available()) { client.stop(); return false; }
+
+  // 跳过 HTTP 响应头
+  bool headerEnd = false;
+  while (client.connected() || client.available()) {
+    String line = client.readStringUntil('\n');
+    if (line == "\r" || line.length() == 0) { headerEnd = true; break; }
+    if (millis() - t0 > 3200) break;
+    yield();
+  }
+  if (!headerEnd) { client.stop(); return false; }
+
+  JsonDocument doc;
+  DeserializationError err = deserializeJson(doc, client);
+  client.stop();
+  if (err != DeserializationError::Ok) return false;
+
+  JsonObject cur = doc["current"];
+  if (cur.isNull() || cur["temperature_2m"].isNull()) return false;
+  gWeather.temp = cur["temperature_2m"].as<float>();
+  gWeather.humidity = (int8_t)constrain((int)roundf(cur["relative_humidity_2m"].as<float>()), 0, 100);
+  gWeather.wmoCode = (uint8_t)(cur["weather_code"] | 0);
+  gWeather.valid = true;
+  gWeather.lastFetchMs = millis();
+  gWeather.needFetch = false;
+  return true;
+}
+
+static void updateCarousel(uint32_t now) {
+  if (!gCfg.carouselEnabled || gApMode || !gScreenOn || gNotify.active || gBootBannerActive) return;
+  // 番茄钟运行中或游戏进行中自动暂停轮播，避免打断当前交互
+  if (gCfg.mode == MODE_POMODORO && gPomo.running) return;
+  if (gCfg.mode == MODE_GAME && !gGame.gameOver) return;
+
+  uint8_t mask = gCfg.carouselMask;
+  if (mask == 0) return;
+  uint8_t enabledCnt = 0;
+  for (uint8_t i = 0; i < MODE_COUNT; i++) if (mask & (1 << i)) enabledCnt++;
+  if (enabledCnt < 2) return;
+
+  uint32_t intervalMs = (uint32_t)constrain((int)gCfg.carouselSec, 5, 300) * 1000UL;
+  if (now - gLastCarouselMs < intervalMs) return;
+  gLastCarouselMs = now;
+
+  for (uint8_t step = 1; step <= MODE_COUNT; step++) {
+    uint8_t nxt = (gCfg.mode + step) % MODE_COUNT;
+    if (mask & (1 << nxt)) {
+      gCfg.mode = nxt;
+      if (gCfg.mode == MODE_MARQUEE) resetMarquee();
+      if (gCfg.mode == MODE_GAME) gameReset();
+      break;
+    }
+  }
+}
 
 static bool isNowInNightWindow() {
   time_t t = time(nullptr);
@@ -115,11 +203,6 @@ static void flushConfigNow() {
   gCfgDirty = false;
   saveConfig();
 }
-
-// 开机短动画 & IP 播报状态
-bool gBootBannerActive = false;
-char gBootBannerText[40] = "";
-uint32_t gBootBannerEndMs = 0;
 
 static void sendJsonOk(const char* msg = nullptr) {
   server.keepAlive(false);
@@ -208,6 +291,8 @@ static void connectWiFi() {
     String ip = WiFi.localIP().toString();
     Serial.print(F("WiFi connected! IP: "));
     Serial.println(ip);
+    gBootConnectedMs = millis();
+    gWeather.needFetch = true;
     char banner[40];
     snprintf(banner, sizeof(banner), "IP %s", ip.c_str());
     startBanner(banner, 8500);
@@ -220,6 +305,18 @@ static void setupRoutes() {
   server.on("/", HTTP_GET, []() {
     server.keepAlive(false);
     server.send_P(200, "text/html; charset=utf-8", INDEX_HTML);
+  });
+
+  server.on("/manifest.webmanifest", HTTP_GET, []() {
+    server.keepAlive(false);
+    server.sendHeader("Cache-Control", "max-age=86400");
+    server.send_P(200, "application/manifest+json; charset=utf-8", PWA_MANIFEST);
+  });
+
+  server.on("/icon.svg", HTTP_GET, []() {
+    server.keepAlive(false);
+    server.sendHeader("Cache-Control", "max-age=86400");
+    server.send_P(200, "image/svg+xml", PWA_ICON_SVG);
   });
 
   // Captive portal 跳转
@@ -285,6 +382,17 @@ static void setupRoutes() {
     doc["volume"] = gCfg.volume;
     doc["dfRxPin"] = gCfg.dfRxPin;
     doc["dfTxPin"] = gCfg.dfTxPin;
+    doc["carouselEnabled"] = gCfg.carouselEnabled;
+    doc["carouselMask"] = gCfg.carouselMask;
+    doc["carouselSec"] = gCfg.carouselSec;
+    doc["weatherEnabled"] = gCfg.weatherEnabled;
+    doc["weatherCity"] = gCfg.weatherCity;
+    doc["weatherLat"] = gCfg.weatherLat;
+    doc["weatherLon"] = gCfg.weatherLon;
+    doc["weatherValid"] = gWeather.valid;
+    doc["weatherTemp"] = gWeather.temp;
+    doc["weatherHum"] = gWeather.humidity;
+    doc["weatherCode"] = gWeather.wmoCode;
     doc["ap"] = gApMode;
     doc["screenOn"] = gScreenOn;
     doc["ip"] = gApMode ? WiFi.softAPIP().toString() : WiFi.localIP().toString();
@@ -318,8 +426,10 @@ static void setupRoutes() {
       gCfg.mode = ((uint8_t)doc["mode"]) % MODE_COUNT;
       gScreenOn = true;
       gBootBannerActive = false;
+      gLastCarouselMs = millis();
       if (gCfg.mode == MODE_MARQUEE) resetMarquee();
       if (gCfg.mode == MODE_GAME) gameReset();
+      if (gCfg.mode == MODE_WEATHER && !gWeather.valid) gWeather.needFetch = true;
       needSave = true;
     }
     if (!doc["brightness"].isNull()) {
@@ -396,6 +506,17 @@ static void setupRoutes() {
     if (!doc["volume"].isNull()) { gCfg.volume = constrain((int)doc["volume"], 0, 30); reinitAudio = true; }
     if (!doc["dfRxPin"].isNull()) { gCfg.dfRxPin = (int8_t)doc["dfRxPin"]; reinitAudio = true; }
     if (!doc["dfTxPin"].isNull()) { gCfg.dfTxPin = (int8_t)doc["dfTxPin"]; reinitAudio = true; }
+
+    if (!doc["carouselEnabled"].isNull()) { gCfg.carouselEnabled = (bool)doc["carouselEnabled"]; gLastCarouselMs = millis(); needSave = true; }
+    if (!doc["carouselMask"].isNull()) { gCfg.carouselMask = (uint8_t)doc["carouselMask"]; needSave = true; }
+    if (!doc["carouselSec"].isNull()) { gCfg.carouselSec = (uint16_t)constrain((int)doc["carouselSec"], 5, 300); gLastCarouselMs = millis(); needSave = true; }
+
+    bool weatherChanged = false;
+    if (!doc["weatherEnabled"].isNull()) { gCfg.weatherEnabled = (bool)doc["weatherEnabled"]; weatherChanged = true; }
+    if (!doc["weatherCity"].isNull()) { strlcpy(gCfg.weatherCity, doc["weatherCity"] | "Beijing", sizeof(gCfg.weatherCity)); weatherChanged = true; }
+    if (!doc["weatherLat"].isNull()) { gCfg.weatherLat = constrain((float)doc["weatherLat"], -90.0f, 90.0f); weatherChanged = true; }
+    if (!doc["weatherLon"].isNull()) { gCfg.weatherLon = constrain((float)doc["weatherLon"], -180.0f, 180.0f); weatherChanged = true; }
+    if (weatherChanged) { gWeather.needFetch = true; needSave = true; }
 
     if (reinitBtns) gBtns.begin();
     if (reinitAudio) gAudio.begin();
@@ -746,6 +867,161 @@ static void setupRoutes() {
     sendJsonOk("已加载预设像素画");
   });
 
+  server.on("/api/weather/refresh", HTTP_POST, []() {
+    bool ok = fetchWeatherNow();
+    JsonDocument doc;
+    doc["ok"] = ok;
+    doc["valid"] = gWeather.valid;
+    doc["temp"] = gWeather.temp;
+    doc["hum"] = gWeather.humidity;
+    doc["code"] = gWeather.wmoCode;
+    doc["city"] = gCfg.weatherCity;
+    doc["msg"] = ok ? "天气已刷新!" : "天气拉取失败，请检查网络连接";
+    String out;
+    serializeJson(doc, out);
+    sendJsonRaw(200, out);
+  });
+
+  // 一键导出配置与像素画板 JSON 备份（默认剔除 Wi-Fi 密码，保护隐私）
+  server.on("/api/backup", HTTP_GET, []() {
+    JsonDocument doc;
+    doc["version"] = 2;
+    JsonObject c = doc["config"].to<JsonObject>();
+    c["matrixLayout"] = gCfg.matrixLayout;
+    c["brightness"] = gCfg.brightness;
+    c["mode"] = gCfg.mode;
+    c["clockStyle"] = gCfg.clockStyle;
+    c["clockShowSec"] = gCfg.clockShowSec;
+    c["clockShowDate"] = gCfg.clockShowDate;
+    c["clockDateIcon"] = gCfg.clockDateIcon;
+    c["tzOffset"] = gCfg.tzOffset;
+    c["fxIndex"] = gCfg.fxIndex;
+    c["gameIndex"] = gCfg.gameIndex;
+    c["pomoFocusMin"] = gCfg.pomoFocusMin;
+    c["pomoBreakMin"] = gCfg.pomoBreakMin;
+    c["marqueeText"] = gCfg.marqueeText;
+    c["marqueeIcon"] = gCfg.marqueeIcon;
+    c["marqueeSpeed"] = gCfg.marqueeSpeed;
+    c["marqueeColor"] = gCfg.marqueeColor;
+    c["btnLeftPin"] = gCfg.btnLeftPin;
+    c["btnLeftHigh"] = gCfg.btnLeftHigh;
+    c["btnMidPin"] = gCfg.btnMidPin;
+    c["btnMidHigh"] = gCfg.btnMidHigh;
+    c["btnRightPin"] = gCfg.btnRightPin;
+    c["btnRightHigh"] = gCfg.btnRightHigh;
+    c["nightEnabled"] = gCfg.nightEnabled;
+    c["nightStartH"] = gCfg.nightStartH;
+    c["nightStartM"] = gCfg.nightStartM;
+    c["nightEndH"] = gCfg.nightEndH;
+    c["nightEndM"] = gCfg.nightEndM;
+    c["nightAction"] = gCfg.nightAction;
+    c["nightBright"] = gCfg.nightBright;
+    c["soundEnabled"] = gCfg.soundEnabled;
+    c["volume"] = gCfg.volume;
+    c["dfRxPin"] = gCfg.dfRxPin;
+    c["dfTxPin"] = gCfg.dfTxPin;
+    c["carouselEnabled"] = gCfg.carouselEnabled;
+    c["carouselMask"] = gCfg.carouselMask;
+    c["carouselSec"] = gCfg.carouselSec;
+    c["weatherEnabled"] = gCfg.weatherEnabled;
+    c["weatherCity"] = gCfg.weatherCity;
+    c["weatherLat"] = gCfg.weatherLat;
+    c["weatherLon"] = gCfg.weatherLon;
+
+    static const char HEXC[] = "0123456789abcdef";
+    String hex;
+    hex.reserve(sizeof(gCanvas) * 2);
+    const uint8_t* src = (const uint8_t*)gCanvas;
+    for (size_t i = 0; i < sizeof(gCanvas); i++) {
+      hex += HEXC[src[i] >> 4];
+      hex += HEXC[src[i] & 0x0F];
+    }
+    doc["canvas"] = hex;
+
+    String out;
+    serializeJson(doc, out);
+    server.keepAlive(false);
+    server.sendHeader("Content-Disposition", "attachment; filename=\"pixelbox-backup.json\"");
+    server.send(200, "application/json; charset=utf-8", out);
+  });
+
+  // 一键导入 JSON 备份恢复（保留当前 Wi-Fi 凭证不被覆盖）
+  server.on("/api/restore", HTTP_POST, []() {
+    JsonDocument doc;
+    if (deserializeJson(doc, server.arg("plain")) != DeserializationError::Ok) {
+      sendJsonRaw(400, "{\"ok\":false,\"msg\":\"备份文件 JSON 格式错误\"}");
+      return;
+    }
+    JsonObject c = doc["config"];
+    if (!c.isNull()) {
+      if (!c["matrixLayout"].isNull()) gCfg.matrixLayout = ((uint8_t)c["matrixLayout"]) & 0x07;
+      if (!c["brightness"].isNull()) gCfg.brightness = (uint8_t)constrain((int)c["brightness"], 5, 180);
+      if (!c["mode"].isNull()) gCfg.mode = ((uint8_t)c["mode"]) % MODE_COUNT;
+      if (!c["clockStyle"].isNull()) gCfg.clockStyle = (uint8_t)c["clockStyle"];
+      if (!c["clockShowSec"].isNull()) gCfg.clockShowSec = (bool)c["clockShowSec"];
+      if (!c["clockShowDate"].isNull()) gCfg.clockShowDate = (bool)c["clockShowDate"];
+      if (!c["clockDateIcon"].isNull()) gCfg.clockDateIcon = ((uint8_t)c["clockDateIcon"]) % 10;
+      if (!c["tzOffset"].isNull()) {
+        gCfg.tzOffset = (int8_t)constrain((int)c["tzOffset"], -12, 14);
+        configTime((long)gCfg.tzOffset * 3600L, 0, "ntp.aliyun.com", "cn.pool.ntp.org", "pool.ntp.org");
+      }
+      if (!c["fxIndex"].isNull()) gCfg.fxIndex = ((uint8_t)c["fxIndex"]) % 5;
+      if (!c["gameIndex"].isNull()) gCfg.gameIndex = ((uint8_t)c["gameIndex"]) % 3;
+      if (!c["pomoFocusMin"].isNull()) gCfg.pomoFocusMin = (uint8_t)constrain((int)c["pomoFocusMin"], 1, 99);
+      if (!c["pomoBreakMin"].isNull()) gCfg.pomoBreakMin = (uint8_t)constrain((int)c["pomoBreakMin"], 1, 60);
+      if (!c["marqueeText"].isNull()) strlcpy(gCfg.marqueeText, c["marqueeText"] | "HELLO PIXELBOX!", sizeof(gCfg.marqueeText));
+      if (!c["marqueeIcon"].isNull()) gCfg.marqueeIcon = (uint8_t)c["marqueeIcon"];
+      if (!c["marqueeSpeed"].isNull()) gCfg.marqueeSpeed = (uint8_t)constrain((int)c["marqueeSpeed"], 20, 200);
+      if (!c["marqueeColor"].isNull()) gCfg.marqueeColor = (uint32_t)c["marqueeColor"];
+      if (!c["btnLeftPin"].isNull()) gCfg.btnLeftPin = (int8_t)c["btnLeftPin"];
+      if (!c["btnLeftHigh"].isNull()) gCfg.btnLeftHigh = (bool)c["btnLeftHigh"];
+      if (!c["btnMidPin"].isNull()) gCfg.btnMidPin = (int8_t)c["btnMidPin"];
+      if (!c["btnMidHigh"].isNull()) gCfg.btnMidHigh = (bool)c["btnMidHigh"];
+      if (!c["btnRightPin"].isNull()) gCfg.btnRightPin = (int8_t)c["btnRightPin"];
+      if (!c["btnRightHigh"].isNull()) gCfg.btnRightHigh = (bool)c["btnRightHigh"];
+      if (!c["nightEnabled"].isNull()) gCfg.nightEnabled = (bool)c["nightEnabled"];
+      if (!c["nightStartH"].isNull()) gCfg.nightStartH = (uint8_t)constrain((int)c["nightStartH"], 0, 23);
+      if (!c["nightStartM"].isNull()) gCfg.nightStartM = (uint8_t)constrain((int)c["nightStartM"], 0, 59);
+      if (!c["nightEndH"].isNull()) gCfg.nightEndH = (uint8_t)constrain((int)c["nightEndH"], 0, 23);
+      if (!c["nightEndM"].isNull()) gCfg.nightEndM = (uint8_t)constrain((int)c["nightEndM"], 0, 59);
+      if (!c["nightAction"].isNull()) gCfg.nightAction = ((uint8_t)c["nightAction"]) & 1;
+      if (!c["nightBright"].isNull()) gCfg.nightBright = (uint8_t)constrain((int)c["nightBright"], 5, 40);
+      if (!c["soundEnabled"].isNull()) gCfg.soundEnabled = (bool)c["soundEnabled"];
+      if (!c["volume"].isNull()) gCfg.volume = (uint8_t)constrain((int)c["volume"], 0, 30);
+      if (!c["dfRxPin"].isNull()) gCfg.dfRxPin = (int8_t)c["dfRxPin"];
+      if (!c["dfTxPin"].isNull()) gCfg.dfTxPin = (int8_t)c["dfTxPin"];
+      if (!c["carouselEnabled"].isNull()) gCfg.carouselEnabled = (bool)c["carouselEnabled"];
+      if (!c["carouselMask"].isNull()) gCfg.carouselMask = (uint8_t)c["carouselMask"];
+      if (!c["carouselSec"].isNull()) gCfg.carouselSec = (uint16_t)constrain((int)c["carouselSec"], 5, 300);
+      if (!c["weatherEnabled"].isNull()) gCfg.weatherEnabled = (bool)c["weatherEnabled"];
+      if (!c["weatherCity"].isNull()) strlcpy(gCfg.weatherCity, c["weatherCity"] | "Beijing", sizeof(gCfg.weatherCity));
+      if (!c["weatherLat"].isNull()) gCfg.weatherLat = constrain((float)c["weatherLat"], -90.0f, 90.0f);
+      if (!c["weatherLon"].isNull()) gCfg.weatherLon = constrain((float)c["weatherLon"], -180.0f, 180.0f);
+      gBtns.begin();
+      gAudio.begin();
+      applyActiveBrightnessNow();
+      updateNightSchedule(true);
+      gWeather.needFetch = true;
+      gLastCarouselMs = millis();
+      flushConfigNow();
+    }
+    const char* hex = doc["canvas"] | "";
+    if (strlen(hex) == sizeof(gCanvas) * 2) {
+      uint8_t* dst = (uint8_t*)gCanvas;
+      auto hexVal = [](char ch) -> uint8_t {
+        if (ch >= '0' && ch <= '9') return ch - '0';
+        if (ch >= 'a' && ch <= 'f') return ch - 'a' + 10;
+        if (ch >= 'A' && ch <= 'F') return ch - 'A' + 10;
+        return 0;
+      };
+      for (size_t i = 0; i < sizeof(gCanvas); i++) {
+        dst[i] = (hexVal(hex[i * 2]) << 4) | hexVal(hex[i * 2 + 1]);
+      }
+      saveCanvas();
+    }
+    sendJsonOk("备份已恢复并保存!");
+  });
+
   // 安全读取候选 GPIO 电平（避开 LED_PIN=4 和串口 RX/TX），帮助用户一键探测实体按键引脚
   server.on("/api/gpio", HTTP_GET, []() {
     static const uint8_t candGpio[] = {16, 5, 0, 2, 14, 12, 13, 15};
@@ -775,8 +1051,10 @@ static void setupRoutes() {
 static void nextMode() {
   gCfg.mode = (gCfg.mode + 1) % MODE_COUNT;
   gBootBannerActive = false;
+  gLastCarouselMs = millis();
   if (gCfg.mode == MODE_MARQUEE) resetMarquee();
   if (gCfg.mode == MODE_GAME) gameReset();
+  if (gCfg.mode == MODE_WEATHER && !gWeather.valid) gWeather.needFetch = true;
   markConfigDirty();
   gAudio.playTrack(5);
 }
@@ -862,6 +1140,10 @@ static void handleButtons() {
       case MODE_GAME:
         gameInput(isLeft ? GIN_LEFT : GIN_RIGHT);
         break;
+      case MODE_WEATHER:
+        if (isLeft) gWeather.showHumUntilMs = (gWeather.showHumUntilMs > millis()) ? 0 : (millis() + 4500);
+        else gWeather.needFetch = true;
+        break;
     }
   }
 }
@@ -918,6 +1200,21 @@ void loop() {
   }
 
   updateNightSchedule(false);
+  updateCarousel(millis());
+
+  // 后台非阻塞定时刷新天气（连网 5 秒后首次拉取，之后每 15 分钟刷新一次，游戏进行时不打断）
+  if (gCfg.weatherEnabled && !gApMode && WiFi.status() == WL_CONNECTED &&
+      !(gCfg.mode == MODE_GAME && !gGame.gameOver)) {
+    uint32_t nowW = millis();
+    bool dueFirst = gWeather.needFetch && (gBootConnectedMs == 0 || nowW - gBootConnectedMs > 5000);
+    bool duePeriodic = gWeather.valid && (nowW - gWeather.lastFetchMs >= 900000UL);
+    bool dueRetry = !gWeather.valid && gWeather.lastFetchMs > 0 && (nowW - gWeather.lastFetchMs >= 60000UL);
+    if (dueFirst || duePeriodic || dueRetry) {
+      gWeather.needFetch = false;
+      gWeather.lastFetchMs = nowW;
+      fetchWeatherNow();
+    }
+  }
 
   if (gPendingRebootMs > 0 && millis() >= gPendingRebootMs) {
     if (gCfgDirty) flushConfigNow();
@@ -986,6 +1283,7 @@ void loop() {
         case MODE_MARQUEE:   renderMarqueeText(now, gCfg.marqueeText, gCfg.marqueeIcon, gCfg.marqueeColor, gCfg.marqueeSpeed); break;
         case MODE_CANVAS:    renderCanvas(); break;
         case MODE_GAME:      renderGame(now); break;
+        case MODE_WEATHER:   renderWeather(now); break;
       }
     }
     gGfx.show();

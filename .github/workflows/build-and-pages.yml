@@ -1,0 +1,134 @@
+name: Build Firmware & Deploy Web Flasher
+
+on:
+  push:
+    branches: ["main"]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: "pages"
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Arduino CLI
+        uses: arduino/setup-arduino-cli@v2
+
+      - name: Install ESP8266 core and libraries
+        run: |
+          arduino-cli core update-index --additional-urls https://arduino.esp8266.com/stable/package_esp8266com_index.json
+          arduino-cli core install esp8266:esp8266@3.1.2 --additional-urls https://arduino.esp8266.com/stable/package_esp8266com_index.json
+          arduino-cli lib install "Adafruit NeoPixel" "ArduinoJson"
+
+      - name: Compile PixelBox ESP8266 firmware
+        run: |
+          mkdir -p build
+          arduino-cli compile \
+            --fqbn esp8266:esp8266:nodemcuv2:xtal=160,eesz=4M1M \
+            --output-dir ./build \
+            ./PixelBox
+          ls -lh ./build/PixelBox.ino.bin
+
+      - name: Prepare version metadata & Web Flasher site
+        id: meta
+        run: |
+          SHORT_SHA="${GITHUB_SHA::7}"
+          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            VERSION="${GITHUB_REF#refs/tags/}"
+          else
+            VERSION="v2.1-${SHORT_SHA}"
+          fi
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+
+          BIN_SIZE=$(stat -c%s ./build/PixelBox.ino.bin)
+          BUILT_AT=$(date -u +"%Y-%m-%d %H:%M UTC")
+
+          mkdir -p _site/firmware
+          cp ./webflasher/index.html _site/index.html
+          cp ./build/PixelBox.ino.bin _site/firmware/PixelBox.ino.bin
+          if [ -f ./docs/hardware-structure.png ]; then
+            cp ./docs/hardware-structure.png _site/hardware-structure.png
+          fi
+
+          cat > _site/manifest.json <<EOF
+          {
+            "name": "PixelBox 极客像素盒",
+            "version": "${VERSION}",
+            "home_assistant_domain": "pixelbox",
+            "new_install_prompt_erase": true,
+            "builds": [
+              {
+                "chipFamily": "ESP8266",
+                "parts": [
+                  {
+                    "path": "firmware/PixelBox.ino.bin",
+                    "offset": 0
+                  }
+                ]
+              }
+            ]
+          }
+          EOF
+
+          cat > _site/version.json <<EOF
+          {
+            "version": "${VERSION}",
+            "commit": "${SHORT_SHA}",
+            "builtAt": "${BUILT_AT}",
+            "size": ${BIN_SIZE}
+          }
+          EOF
+
+      - name: Upload compiled firmware artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: PixelBox-ESP8266-firmware
+          path: ./build/PixelBox.ino.bin
+
+      - name: Upload GitHub Pages artifact
+        if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: ./_site
+
+  deploy-pages:
+    needs: build
+    if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy Web Flasher to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
+
+  release:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download firmware artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: PixelBox-ESP8266-firmware
+          path: ./dist
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: ./dist/PixelBox.ino.bin
