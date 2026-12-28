@@ -7,6 +7,7 @@ static const char INDEX_HTML[] PROGMEM = R"rawliteral(<!DOCTYPE html>
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<meta name="referrer" content="no-referrer">
 <meta name="theme-color" content="#090d16">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -281,7 +282,7 @@ input[type=color]{width:36px;height:32px;border:none;background:none;cursor:poin
       </div>
       <div class="row">
         <label style="white-space:nowrap">🇨🇳 省市区</label>
-        <select id="cnProv" onchange="onCnProvChange(this.value)"><option value="">选择省份...</option></select>
+        <select id="cnProv" onfocus="loadCnProvinces()" onchange="onCnProvChange(this.value)"><option value="">选择省份...</option></select>
         <select id="cnCity" onchange="onCnCityChange(this.value)" disabled><option value="">市 / 直辖区...</option></select>
         <select id="cnDist" onchange="onCnDistChange(this.value)" disabled><option value="">区 / 县...</option></select>
       </div>
@@ -810,17 +811,23 @@ function saveWifi(){
 }
 let cnProvList=[], cnCityList=[], cnDistList=[], cnProvLoaded=false;
 async function fetchCnArea(adcode){
-  const r=await fetch(`https://geo.datav.aliyun.com/areas_v3/bound/${adcode}_full.json`);
+  const r=await fetch(`https://geo.datav.aliyun.com/areas_v3/bound/${adcode}_full.json`,{referrerPolicy:'no-referrer'});
+  if(!r.ok) throw new Error(r.status);
   const d=await r.json();
   return (d.features||[]).map(f=>f.properties).filter(p=>p&&p.name&&p.center&&p.center.length===2);
 }
 async function loadCnProvinces(){
   if(cnProvLoaded) return;
   cnProvLoaded=true;
+  const sel=$('cnProv');
+  sel.innerHTML='<option value="">正在加载全国省份...</option>';
   try{
     cnProvList=await fetchCnArea(100000);
-    $('cnProv').innerHTML='<option value="">选择省份...</option>'+cnProvList.map((p,i)=>`<option value="${i}">${p.name}</option>`).join('');
-  }catch(e){ cnProvLoaded=false; }
+    sel.innerHTML='<option value="">选择省份...</option>'+cnProvList.map((p,i)=>`<option value="${i}">${p.name}</option>`).join('');
+  }catch(e){
+    cnProvLoaded=false;
+    sel.innerHTML='<option value="">加载失败(点此重试)</option>';
+  }
 }
 async function onCnProvChange(idx){
   const citySel=$('cnCity'), distSel=$('cnDist');
